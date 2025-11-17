@@ -5,8 +5,8 @@
 // @version        1.0
 // @namespace      https://github.com/Kubek0212/iitc-geosearch
 // @description    Adds search bar for searching for locations (uses Nominatim OpenStreetMap).
-// @updateURL      https://github.com/Kubek0212/iitc-geosearch/main/iitc-plugin-geosearch.user.js
-// @downloadURL    https://github.com/Kubek0212/iitc-geosearch/main/iitc-plugin-geosearch.user.js
+// @updateURL      https://github.com/Kubek0212/iitc-geosearch/raw/refs/heads/main/main/iitc-plugin-geosearch.user.js
+// @downloadURL    https://github.com/Kubek0212/iitc-geosearch/raw/refs/heads/main/main/iitc-plugin-geosearch.user.js
 // @include        https://intel.ingress.com/*
 // @match          https://intel.ingress.com/*
 // @grant          none

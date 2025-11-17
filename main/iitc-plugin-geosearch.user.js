@@ -2,7 +2,7 @@
 // @id             iitc-plugin-geosearch
 // @name           IITC Plugin: GeoSearch
 // @category       Controls
-// @version        0.9
+// @version        1.0
 // @namespace      https://github.com/Kubek0212/iitc-geosearch
 // @description    Adds search bar for searching for locations (uses Nominatim OpenStreetMap).
 // @updateURL      https://github.com/Kubek0212/iitc-geosearch/main/iitc-plugin-geosearch.user.js
@@ -60,7 +60,10 @@ function wrapper(plugin_info) {
 						geocodeAndGo(query);
 					}
 				});
-
+			// highlight text when clicking on input
+			input.addEventListener('focus', function () {
+  				this.select();
+			});
 			// enter key support inside input
 				L.DomEvent.on(input, 'keydown', function(evt) {
 					if (evt.key === 'Enter') {
@@ -83,7 +86,7 @@ function wrapper(plugin_info) {
 		// main function: geocode location and move to it
 		function geocodeAndGo(query) {
 			const url = 'https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(query);
-			fetch(url, { headers: { 'User-Agent': 'iitc-plugin-geosearch/0.9 (https://github.com/Kubek0212/iitc-geosearch)' }})
+			fetch(url, { headers: { 'User-Agent': 'iitc-plugin-geosearch/1.0 (https://github.com/Kubek0212/iitc-geosearch)' }})
 			.then(response => response.json())
 			.then(results => {
 				if (results && results.length > 0) {

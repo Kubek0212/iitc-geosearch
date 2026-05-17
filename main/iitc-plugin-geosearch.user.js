@@ -2,7 +2,7 @@
 // @id             iitc-plugin-geosearch
 // @name           IITC Plugin: GeoSearch
 // @category       Controls
-// @version        1.0
+// @version        1.2
 // @namespace      https://github.com/Kubek0212/iitc-geosearch
 // @description    Adds search bar for searching for locations (uses Nominatim OpenStreetMap).
 // @updateURL      https://github.com/Kubek0212/iitc-geosearch/raw/refs/heads/main/main/iitc-plugin-geosearch.user.js
@@ -20,10 +20,15 @@ function wrapper(plugin_info) {
 	plugin_info.pluginId = 'geosearch';
 
 	function setup() {
-	
+
+		// Track in-flight request to prevent race conditions and duplicate requests
+		var isSearching = false;
+		// Keep reference to btn outside onAdd so geocodeAndGo can update its state
+		var searchBtn;
+
 		var GeoSearchControl = L.Control.extend({
 			options: { position: 'bottomright' },
-			
+
 			onAdd: function(map) {
 				var container = L.DomUtil.create('div', 'leaflet-bar geosearch-container');
 				container.style.background = 'white';
@@ -50,6 +55,9 @@ function wrapper(plugin_info) {
 				btn.style.padding = '2px 6px';
 				btn.style.background = '#f8f8f8';
 
+				// Expose btn reference so geocodeAndGo can manage loading state
+				searchBtn = btn;
+
 				L.DomEvent.disableClickPropagation(container);
 
 				L.DomEvent.on(btn, 'click', function(evt) {
@@ -60,11 +68,13 @@ function wrapper(plugin_info) {
 						geocodeAndGo(query);
 					}
 				});
-			// highlight text when clicking on input
-			input.addEventListener('focus', function () {
-  				this.select();
-			});
-			// enter key support inside input
+
+				// Highlight text when clicking on input
+				input.addEventListener('focus', function() {
+					this.select();
+				});
+
+				// Enter key support inside input
 				L.DomEvent.on(input, 'keydown', function(evt) {
 					if (evt.key === 'Enter') {
 						L.DomEvent.stopPropagation(evt);
@@ -75,57 +85,102 @@ function wrapper(plugin_info) {
 						}
 					}
 				});
+
 				return container;
 			}
 		});
 
-		// add control to map
+		// Add control to map
 		var ctrl = new GeoSearchControl();
 		map.addControl(ctrl);
 
-		// main function: geocode location and move to it
+		// Main function: geocode location and move to it
 		function geocodeAndGo(query) {
-			const url = 'https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(query);
-			fetch(url, { headers: { 'User-Agent': 'iitc-plugin-geosearch/1.0 (https://github.com/Kubek0212/iitc-geosearch)' }})
-			.then(response => response.json())
-			.then(results => {
-				if (results && results.length > 0) {
-					const loc = results[0];
-					const lat = parseFloat(loc.lat);
-					const lon = parseFloat(loc.lon);
+			// Prevent race conditions - ignore new requests while one is in flight
+			if (isSearching) return;
+			isSearching = true;
 
-					// Move view
-					map.setView([lat, lon], map.getZoom());
+			// Show loading state on button
+			if (searchBtn) {
+				searchBtn.disabled = true;
+				searchBtn.innerText = '⏳';
+				searchBtn.style.cursor = 'not-allowed';
+			}
 
-					// Delete old marker if it exists
-					if (window.plugin.geosearchMarker) {
-						map.removeLayer(window.plugin.geosearchMarker);
-						window.plugin.geosearchMarker = null;
+			var url = 'https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(query);
+
+			fetch(url)
+				// Validate HTTP status before parsing JSON
+				.then(function(response) {
+					if (!response.ok) throw new Error('HTTP error: ' + response.status);
+					return response.json();
+				})
+				.then(function(results) {
+					if (results && results.length > 0) {
+						var loc = results[0];
+
+						// Validate that coordinates are real numbers within valid ranges
+						var lat = parseFloat(loc.lat);
+						var lon = parseFloat(loc.lon);
+						if (isNaN(lat) || isNaN(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+							alert('Received invalid coordinates for: ' + query);
+							return;
+						}
+
+						// Remove old marker if it exists
+						if (window.plugin.geosearchMarker) {
+							map.removeLayer(window.plugin.geosearchMarker);
+							window.plugin.geosearchMarker = null;
+						}
+
+						// Use boundingbox from Nominatim to set an appropriate zoom level
+						// Falls back to setView with zoom 16 if boundingbox is unavailable
+						if (loc.boundingbox && loc.boundingbox.length === 4) {
+							var bb = loc.boundingbox.map(parseFloat);
+							// boundingbox: [south, north, west, east]
+							map.fitBounds([[bb[0], bb[2]], [bb[1], bb[3]]]);
+						} else {
+							map.setView([lat, lon], 16);
+						}
+
+						// Build popup using DOM methods to prevent XSS from Nominatim data
+						var popupDiv = document.createElement('div');
+						var bold = document.createElement('b');
+						bold.textContent = loc.display_name; // textContent escapes HTML automatically
+						popupDiv.appendChild(bold);
+
+						// Add new marker with safe popup
+						var marker = L.marker([lat, lon], { title: loc.display_name })
+							.addTo(map)
+							.bindPopup(popupDiv)
+							.openPopup();
+
+						// Remove marker when popup is closed
+						marker.on('popupclose', function() {
+							map.removeLayer(marker);
+							window.plugin.geosearchMarker = null;
+						});
+
+						// Safe reference to marker
+						window.plugin.geosearchMarker = marker;
+					} else {
+						// [FIX] Fixed typo: "locaiton" -> "location"
+						alert('Couldn\'t find location: ' + query);
 					}
-
-					// Add new marker with popup
-					const marker = L.marker([lat, lon], { title: loc.display_name })
-					.addTo(map)
-					.bindPopup('<b>' + loc.display_name + '</b>')
-					.openPopup();
-
-					// Delete marker if popup cloeses
-					marker.on('popupclose', function() {
-						map.removeLayer(marker);
-						window.plugin.geosearchMarker = null;
-					});
-
-				  // safe reference to marker
-				  window.plugin.geosearchMarker = marker;
-				}
-				else {
-					alert('Couldn\'t find locaiton: ' + query);
-				}
-			})
-			.catch(err => {
-				console.error('Geocode error:', err);
-				alert('The geosearch has been stopped due to problems.');
-			});
+				})
+				.catch(function(err) {
+					console.error('Geocode error:', err);
+					alert('The geosearch has been stopped due to problems.');
+				})
+				// [FIX] Always restore button state after request completes (success or failure)
+				.finally(function() {
+					isSearching = false;
+					if (searchBtn) {
+						searchBtn.disabled = false;
+						searchBtn.innerText = '🔍';
+						searchBtn.style.cursor = 'pointer';
+					}
+				});
 		}
 	}
 
@@ -137,5 +192,7 @@ function wrapper(plugin_info) {
 
 // Injecting plugin into the page context
 var script = document.createElement('script');
-script.appendChild(document.createTextNode('(' + wrapper.toString() + ')(window.plugin_info = {});'));
+// Use a dedicated local object instead of overwriting window.plugin_info
+var pluginInfo = {};
+script.appendChild(document.createTextNode('(' + wrapper.toString() + ')(' + JSON.stringify(pluginInfo) + ');'));
 (document.body || document.head || document.documentElement).appendChild(script);

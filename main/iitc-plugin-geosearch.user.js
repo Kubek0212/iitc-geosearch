@@ -107,7 +107,9 @@ function wrapper(plugin_info) {
 				searchBtn.style.cursor = 'not-allowed';
 			}
 
-			var url = 'https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(query);
+			// polygon_geojson=1 makes Nominatim return the full boundary geometry
+			// for administrative objects (cities, districts, countries, etc.)
+			var url = 'https://nominatim.openstreetmap.org/search?format=json&limit=1&polygon_geojson=1&q=' + encodeURIComponent(query);
 
 			fetch(url)
 				// Validate HTTP status before parsing JSON
@@ -133,14 +135,46 @@ function wrapper(plugin_info) {
 							window.plugin.geosearchMarker = null;
 						}
 
-						// Use boundingbox from Nominatim to set an appropriate zoom level
-						// Falls back to setView with zoom 16 if boundingbox is unavailable
-						if (loc.boundingbox && loc.boundingbox.length === 4) {
-							var bb = loc.boundingbox.map(parseFloat);
-							// boundingbox: [south, north, west, east]
-							map.fitBounds([[bb[0], bb[2]], [bb[1], bb[3]]]);
+						// Remove old polygon layer if it exists
+						if (window.plugin.geosearchPolygon) {
+							map.removeLayer(window.plugin.geosearchPolygon);
+							window.plugin.geosearchPolygon = null;
+						}
+
+						// Draw polygon boundary if Nominatim returned a GeoJSON geometry.
+						// Works for administrative objects: cities, districts, countries, etc.
+						// Point/MultiPoint are skipped - those are single locations with no boundary.
+						var hasPolygon = loc.geojson &&
+							loc.geojson.type &&
+							loc.geojson.type !== 'Point' &&
+							loc.geojson.type !== 'MultiPoint';
+
+						if (hasPolygon) {
+							var polygonLayer = L.geoJSON(loc.geojson, {
+								style: {
+									color: '#e74c3c',
+									weight: 2,
+									opacity: 0.9,
+									fillColor: '#e74c3c',
+									fillOpacity: 0.08
+								}
+							}).addTo(map);
+
+							// Fit map to the polygon's actual bounds
+							map.fitBounds(polygonLayer.getBounds());
+
+							window.plugin.geosearchPolygon = polygonLayer;
+
 						} else {
-							map.setView([lat, lon], 16);
+							// Fallback: no polygon available (street, POI, address, etc.)
+							// Use boundingbox for zoom, or setView if that's also missing
+							if (loc.boundingbox && loc.boundingbox.length === 4) {
+								var bb = loc.boundingbox.map(parseFloat);
+								// boundingbox order: [south, north, west, east]
+								map.fitBounds([[bb[0], bb[2]], [bb[1], bb[3]]]);
+							} else {
+								map.setView([lat, lon], 16);
+							}
 						}
 
 						// Build popup using DOM methods to prevent XSS from Nominatim data
@@ -155,16 +189,21 @@ function wrapper(plugin_info) {
 							.bindPopup(popupDiv)
 							.openPopup();
 
-						// Remove marker when popup is closed
+						// Remove marker AND polygon when popup is closed
 						marker.on('popupclose', function() {
 							map.removeLayer(marker);
 							window.plugin.geosearchMarker = null;
+
+							if (window.plugin.geosearchPolygon) {
+								map.removeLayer(window.plugin.geosearchPolygon);
+								window.plugin.geosearchPolygon = null;
+							}
 						});
 
 						// Safe reference to marker
 						window.plugin.geosearchMarker = marker;
+
 					} else {
-						// [FIX] Fixed typo: "locaiton" -> "location"
 						alert('Couldn\'t find location: ' + query);
 					}
 				})
@@ -172,7 +211,7 @@ function wrapper(plugin_info) {
 					console.error('Geocode error:', err);
 					alert('The geosearch has been stopped due to problems.');
 				})
-				// [FIX] Always restore button state after request completes (success or failure)
+				// Always restore button state after request completes (success or failure)
 				.finally(function() {
 					isSearching = false;
 					if (searchBtn) {
